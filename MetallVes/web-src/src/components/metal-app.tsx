@@ -37,6 +37,7 @@ import {
   type Profile,
   type DimUnit,
 } from "@/lib/metal";
+import { formatFxDate, fromRub, moneyFromRub, toRub, useFx } from "@/lib/fx";
 import { useMetal, type Hist, type Move, type StockItem } from "@/lib/store";
 import { gradesFor, matchGrade, type Grade } from "@/lib/grades";
 import { SectionRuler } from "@/components/section-ruler";
@@ -179,7 +180,12 @@ export function MetalApp() {
   const theme = useMetal((s) => s.theme);
   const setTheme = useMetal((s) => s.setTheme);
   const currency = useMetal((s) => s.currency);
-  const setCurrency = useMetal((s) => s.setCurrency);
+  const setCurrencyRaw = useMetal((s) => s.setCurrency);
+  const fxRates = useFx((s) => s.rates);
+  const refreshFx = useFx((s) => s.refresh);
+  useEffect(() => {
+    void refreshFx();
+  }, [refreshFx]);
   const profileOrder = useMetal((s) => s.profileOrder);
   const setProfileOrder = useMetal((s) => s.setProfileOrder);
   const custom = useMetal((s) => s.custom);
@@ -428,7 +434,7 @@ export function MetalApp() {
         kpm,
         meters: totalMeters,
         kg: totalKg,
-        price: Number(price) || 0,
+        price: toRub(readNum(price), currency, fxRates),
       },
       "in",
       "из расчёта",
@@ -462,7 +468,7 @@ export function MetalApp() {
       mass: pieceKg,
       len: metersNow,
       kpm,
-      price: Number(price) || 0,
+      price: toRub(readNum(price), currency, fxRates),
       qty: qtyN,
     });
     ping("Сохранили в историю");
@@ -505,7 +511,7 @@ export function MetalApp() {
     setMassUnit(row.massUnit ?? "kg");
     setLen(row.len ? trimNum(fromMm(row.len * 1000, row.lenUnit ?? "m")) : "");
     setMass(row.mass ? trimNum(fromKg(row.mass, row.massUnit ?? "kg")) : "");
-    setPrice(row.price ? String(row.price) : "");
+    setPrice(row.price ? trimNum(fromRub(row.price, currency, fxRates)) : "");
     setQty(row.qty && row.qty !== 1 ? trimNum(row.qty) : "1");
     if (mat) {
       setMatId(mat.id);
@@ -677,7 +683,16 @@ export function MetalApp() {
           onTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
           system={system}
           onSystem={applySystem}
-          onCurrency={setCurrency}
+          onCurrency={(nextCur) => {
+            if (price && nextCur !== currency) {
+              const n = readNum(price);
+              if (n > 0) {
+                const converted = fromRub(toRub(n, currency, fxRates), nextCur, fxRates);
+                setPrice(trimNum(converted));
+              }
+            }
+            setCurrencyRaw(nextCur);
+          }}
           onImport={(raw) => {
             replaceAll(raw);
             ping("Склад загружен");
@@ -735,67 +750,107 @@ function profileStops(id: string): { from: string; to: string } {
   return { from, to };
 }
 
-function stockSlices(inventory: StockItem[]): { from: string; to: string; value: number }[] {
+const AURA_PALETTE = [
+  "#8b5cf6",
+  "#e879f9",
+  "#38bdf8",
+  "#fb923c",
+  "#34d399",
+  "#fbbf24",
+  "#f43f5e",
+  "#60a5fa",
+];
+
+function stockSlices(inventory: StockItem[]): { color: string; value: number }[] {
+  const sumRub = inventory.reduce((sum, item) => sum + item.kg * (item.price || 0), 0);
   const kg = inventory.reduce((sum, item) => sum + item.kg, 0);
   const meters = inventory.reduce((sum, item) => sum + item.meters, 0);
   return inventory
-    .map((item) => ({
-      ...(stockColorStops(item.color) ?? profileStops(item.profileId)),
-      value: kg > 0 ? item.kg : meters > 0 ? item.meters : 1,
-    }))
+    .map((item, idx) => {
+      const custom = stockColorStops(item.color);
+      const val = sumRub > 0 ? item.kg * (item.price || 0) : kg > 0 ? item.kg : meters > 0 ? item.meters : 1;
+      return {
+        color: custom ? custom.from : AURA_PALETTE[idx % AURA_PALETTE.length],
+        value: val,
+      };
+    })
     .filter((slice) => slice.value > 0);
 }
 
-function StockPie({ slices }: { slices: { from: string; to: string; value: number }[] }) {
+function StockPie({
+  slices,
+  label,
+  totalText,
+}: {
+  slices: { color: string; value: number }[];
+  label: string;
+  totalText: string;
+}) {
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);
-  const r = 15.2;
+  const size = 180;
+  const cx = 90;
+  const cy = 90;
+  const r = 68;
+  const strokeWidth = 20;
   const c = 2 * Math.PI * r;
-  const width = 8.4;
-  if (total <= 0) {
-    return (
-      <svg viewBox="0 0 42 42" className="size-32 shrink-0" aria-hidden="true">
-        <circle cx="21" cy="21" r={r} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth={width} />
-      </svg>
-    );
+  const fontSize = totalText.length > 10 ? "text-base" : totalText.length > 8 ? "text-lg" : "text-xl";
+
+  let segments: { color: string; dash: number; offset: number }[] = [];
+  if (total > 0 && slices.length === 1) {
+    segments = [{ color: slices[0].color, dash: c, offset: 0 }];
+  } else if (total > 0 && slices.length > 1) {
+    const gap = 5.5;
+    const overhead = strokeWidth + gap;
+    const minSlot = Math.min(overhead + 2, c / slices.length);
+    const rawSlots = slices.map((s) => (s.value / total) * c);
+    const clamped = rawSlots.map((slot) => Math.max(slot, minSlot));
+    const clampedSum = clamped.reduce((a, b) => a + b, 0);
+    const scale = clampedSum > 0 ? c / clampedSum : 1;
+    let cursor = 0;
+    segments = slices.map((slice, i) => {
+      const slot = clamped[i] * scale;
+      const dash = Math.max(0.5, slot - overhead);
+      const offset = cursor + overhead / 2;
+      cursor += slot;
+      return { color: slice.color, dash, offset };
+    });
   }
-  const gap = 0;
-  let cursor = 0;
-  const arcs = slices.map((slice, index) => {
-    const span = (slice.value / total) * c;
-    const node = { index, len: Math.max(span, 0.01), offset: cursor };
-    cursor += span;
-    return node;
-  });
+
   return (
-    <svg viewBox="0 0 42 42" className="size-32 shrink-0 -rotate-90" aria-hidden="true">
-      <defs>
-        {slices.map((slice, index) => (
-          <linearGradient key={index} id={`stock-pie-${index}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor={slice.from} />
-            <stop offset="100%" stopColor={slice.to} />
-          </linearGradient>
-        ))}
-        <linearGradient id="stock-pie-tube" x1="1" y1="0.5" x2="0" y2="0.5">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.5" />
-          <stop offset="42%" stopColor="#ffffff" stopOpacity="0" />
-          <stop offset="100%" stopColor="#02143f" stopOpacity="0.4" />
-        </linearGradient>
-      </defs>
-      {arcs.map((arc) => (
-        <circle
-          key={arc.index}
-          cx="21"
-          cy="21"
-          r={r}
-          fill="none"
-          stroke={`url(#stock-pie-${arc.index})`}
-          strokeWidth={width}
-          strokeDasharray={`${arc.len} ${c - arc.len}`}
-          strokeDashoffset={-arc.offset}
-        />
-      ))}
-      <circle cx="21" cy="21" r={r} fill="none" stroke="url(#stock-pie-tube)" strokeWidth={width - 0.4} />
-    </svg>
+    <div className="relative mx-auto size-44 shrink-0">
+      <svg viewBox={`0 0 ${size} ${size}`} className="size-full -rotate-90" aria-hidden="true">
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke="rgba(15,23,42,0.32)" strokeWidth={strokeWidth} />
+        {segments.length === 1 ? (
+          <circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke={segments[0].color}
+            strokeWidth={strokeWidth}
+          />
+        ) : (
+          segments.map((seg, idx) => (
+            <circle
+              key={idx}
+              cx={cx}
+              cy={cy}
+              r={r}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              strokeDasharray={`${seg.dash} ${c}`}
+              strokeDashoffset={-seg.offset}
+            />
+          ))
+        )}
+      </svg>
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
+        <span className="text-[11px] font-bold lowercase tracking-wide text-white/70">{label}</span>
+        <span className={`mt-0.5 font-extrabold leading-tight text-white ${fontSize}`}>{totalText}</span>
+      </div>
+    </div>
   );
 }
 
@@ -808,16 +863,12 @@ function Banner({
   kicker: string;
   value: string;
   sub: string;
-  slices: { from: string; to: string; value: number }[];
+  slices: { color: string; value: number }[];
 }) {
   return (
-    <section className="flex items-center justify-between gap-4 rounded-3xl bg-gradient-to-br from-[#1d4ed8] to-[#38bdf8] p-4 text-on-primary">
-      <div className="min-w-0">
-        <p className="text-xs font-extrabold tracking-wide">{kicker}</p>
-        <p className="mt-1 text-3xl font-extrabold leading-none">{value}</p>
-        <p className="mt-2 text-sm font-semibold opacity-90">{sub}</p>
-      </div>
-      <StockPie slices={slices} />
+    <section className="flex flex-col items-center rounded-3xl border border-line bg-gradient-to-b from-[#17203a] via-[#131a30] to-[#0f1629] px-4 py-5 text-on-primary shadow-sm">
+      <StockPie slices={slices} label={kicker} totalText={value} />
+      <p className="mt-3 rounded-full bg-white/10 px-3.5 py-1 text-xs font-bold text-white/90">{sub}</p>
     </section>
   );
 }
@@ -832,7 +883,26 @@ function Home({
   onReorder: (ids: string[]) => void;
 }) {
   const dragRef = useRef<{ id: string; from: number; to: number; lift: number; y: number; h: number } | null>(null);
+  const holdRef = useRef<{ timer: number; startX: number; startY: number } | null>(null);
   const [drag, setDrag] = useState<{ id: string; from: number; to: number; lift: number } | null>(null);
+
+  function clearHold() {
+    if (holdRef.current) {
+      window.clearTimeout(holdRef.current.timer);
+      holdRef.current = null;
+    }
+  }
+
+  useEffect(() => {
+    if (!drag) return;
+    const stopScroll = (ev: TouchEvent) => {
+      if (dragRef.current) ev.preventDefault();
+    };
+    window.addEventListener("touchmove", stopScroll, { passive: false });
+    return () => window.removeEventListener("touchmove", stopScroll);
+  }, [drag]);
+
+  useEffect(() => () => clearHold(), []);
 
   function shift(index: number) {
     if (!drag) return 0;
@@ -844,18 +914,38 @@ function Home({
   }
 
   function down(e: ReactPointerEvent<HTMLButtonElement>, index: number) {
-    e.preventDefault();
-    e.stopPropagation();
-    const row = e.currentTarget.closest("[data-row]") as HTMLElement | null;
+    clearHold();
+    const el = e.currentTarget;
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const row = el.closest("[data-row]") as HTMLElement | null;
     const h = (row?.getBoundingClientRect().height ?? 64) + 8;
-    dragRef.current = { id: items[index].id, from: index, to: index, lift: 0, y: e.clientY, h };
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({ id: items[index].id, from: index, to: index, lift: 0 });
+    const itemId = items[index].id;
+    const timer = window.setTimeout(() => {
+      holdRef.current = null;
+      dragRef.current = { id: itemId, from: index, to: index, lift: 0, y: startY, h };
+      try {
+        el.setPointerCapture(pointerId);
+      } catch {
+        // pointer already released
+      }
+      navigator.vibrate?.(15);
+      setDrag({ id: itemId, from: index, to: index, lift: 0 });
+    }, 380);
+    holdRef.current = { timer, startX, startY };
   }
 
   function move(e: ReactPointerEvent<HTMLButtonElement>) {
     const current = dragRef.current;
-    if (!current) return;
+    if (!current) {
+      const hold = holdRef.current;
+      if (hold && Math.hypot(e.clientX - hold.startX, e.clientY - hold.startY) > 8) {
+        clearHold();
+      }
+      return;
+    }
+    e.preventDefault();
     const dy = e.clientY - current.y;
     const to = Math.max(0, Math.min(items.length - 1, current.from + Math.round(dy / current.h)));
     const next = { ...current, to, lift: dy - (to - current.from) * current.h };
@@ -864,6 +954,7 @@ function Home({
   }
 
   function up() {
+    clearHold();
     const current = dragRef.current;
     dragRef.current = null;
     setDrag(null);
@@ -892,9 +983,11 @@ function Home({
           <div
             key={p.id}
             data-row
-            className="mb-2 flex items-center gap-2 rounded-2xl border border-line bg-surface p-3"
+            className={`mb-2 flex items-center gap-2 rounded-2xl border bg-surface p-3 ${
+              drag?.id === p.id ? "border-primary shadow-lg" : "border-line"
+            }`}
             style={{
-              transform: `translateY(${shift(index)}px)`,
+              transform: `translateY(${shift(index)}px)${drag?.id === p.id ? " scale(1.015)" : ""}`,
               transition: drag?.id === p.id ? "none" : "transform 180ms ease",
               zIndex: drag?.id === p.id ? 5 : 1,
               position: "relative",
@@ -913,9 +1006,10 @@ function Home({
             </button>
             <button
               type="button"
-              aria-label="Переместить"
-              className="grid size-11 shrink-0 place-items-center"
-              style={{ touchAction: "none" }}
+              aria-label="Переместить (удерживайте)"
+              className="grid size-11 shrink-0 select-none place-items-center"
+              style={{ touchAction: drag?.id === p.id ? "none" : "pan-y" }}
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => down(e, index)}
               onPointerMove={move}
               onPointerUp={up}
@@ -1771,8 +1865,14 @@ function payWord(symbol: string): string {
   return symbol;
 }
 
-function exportLeftovers(inventory: StockItem[], materials: Material[], pay: string) {
+function exportLeftovers(
+  inventory: StockItem[],
+  materials: Material[],
+  currency: string,
+  fxRates: Record<string, number>,
+) {
   if (inventory.length === 0) return;
+  const pay = currencyById(currency).symbol;
   const word = payWord(pay);
   const date = new Date().toLocaleDateString("ru-RU");
   const lines = [date, "Остатки", ""];
@@ -1785,7 +1885,7 @@ function exportLeftovers(inventory: StockItem[], materials: Material[], pay: str
     lines.push(`${shape.name}${size ? " " + size : ""} · ${matName(materials, item.matId)}`);
     lines.push(`${num(item.kg, 2)} кг`);
     lines.push(`${num(item.meters, 2)} м`);
-    lines.push(`${num(item.kg * (item.price || 0), 2)} ${word}`);
+    lines.push(`${num(fromRub(item.kg * (item.price || 0), currency, fxRates), 2)} ${word}`);
     lines.push("");
   });
   const kg = inventory.reduce((sum, item) => sum + item.kg, 0);
@@ -1794,7 +1894,7 @@ function exportLeftovers(inventory: StockItem[], materials: Material[], pay: str
   lines.push("Итого");
   lines.push(`${num(kg, 2)} кг`);
   lines.push(`${num(meters, 2)} м`);
-  lines.push(`${num(rub, 2)} ${word}`);
+  lines.push(`${num(fromRub(rub, currency, fxRates), 2)} ${word}`);
   const text = lines.join("\r\n");
   const blob = new Blob([encodeWin1251(text) as unknown as BlobPart], { type: "text/plain;charset=windows-1251" });
   const a = document.createElement("a");
@@ -1863,14 +1963,25 @@ function SaveCard({
             type="button"
             aria-label="Подробнее"
             onClick={() => setOpen(!open)}
-            className="grid size-12 shrink-0 place-items-center text-xl font-extrabold"
+            className="grid size-12 shrink-0 place-items-center"
           >
-            <span className={`transition-transform ${open ? "rotate-180" : ""}`}>⌄</span>
+            <span className="grid size-7 place-items-center rounded-lg bg-white/20 text-white">
+              <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} strokeWidth={2.6} />
+            </span>
           </button>
         </div>
         {open ? (
           <div className="p-3">
             <FactGrid cells={cells} />
+            {onClick ? (
+              <button
+                type="button"
+                onClick={onClick}
+                className="mt-3 h-10 w-full rounded-xl bg-gradient-to-r from-primary to-primary-2 text-sm font-extrabold text-on-primary"
+              >
+                Редактировать
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -1925,7 +2036,8 @@ function Stock({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [sortOn, setSortOn] = useState(false);
   const [picked, setPicked] = useState<StockItem | null>(null);
-  const pay = currencyById(useMetal((s) => s.currency)).symbol;
+  const currency = useMetal((s) => s.currency);
+  const fxRates = useFx((s) => s.rates);
 
   function pickSort(key: "name" | "kg" | "len" | "sum" | "date", dir: "asc" | "desc") {
     setSortKey(key);
@@ -1970,7 +2082,7 @@ function Stock({
     <div>
       <Banner
         kicker="ОСТАТОК"
-        value={money(totals.rub, pay)}
+        value={moneyFromRub(totals.rub, currency, fxRates)}
         sub={`${num(totals.kg, 2)} кг · ${num(totals.meters, 2)} м`}
         slices={stockSlices(inventory)}
       />
@@ -2024,7 +2136,7 @@ function Stock({
             { k: "Материал", v: matName(materials, source.matId) },
             { k: "Вес", v: `${num(source.kg, 2)} кг` },
             { k: "Длина", v: `${num(source.meters, 2)} м` },
-            { k: "Сумма", v: money(source.kg * (source.price || 0), pay) },
+            { k: "Сумма", v: moneyFromRub(source.kg * (source.price || 0), currency, fxRates) },
           ];
           if (row.move) cells.push({ k: "Дата", v: new Date(row.move.t).toLocaleDateString("ru-RU") });
           if (row.move?.note) cells.push({ k: "Заметка", v: row.move.note });
@@ -2054,7 +2166,7 @@ function Stock({
       <button
         type="button"
         className="mt-2 h-12 w-full rounded-2xl bg-gradient-to-r from-primary to-primary-2 font-extrabold text-on-primary"
-        onClick={() => exportLeftovers(inventory, materials, pay)}
+        onClick={() => exportLeftovers(inventory, materials, currency, fxRates)}
       >
         Экспортировать остатки
       </button>
@@ -2138,7 +2250,9 @@ function StockAdjust({
   const log = useMetal((s) => s.moves).filter(
     (move) => stockKey(move.profileId, move.matId, move.dims ?? {}) === item.key,
   );
-  const pay = currencyById(useMetal((s) => s.currency)).symbol;
+  const currency = useMetal((s) => s.currency);
+  const fxRates = useFx((s) => s.rates);
+  const pay = currencyById(currency).symbol;
   const shape = profileById(item.profileId);
   const mat = materials.find((row) => row.id === item.matId);
   const rate = item.kpm || kgPerMeter(sectionMm2(item.profileId, item.dims), mat?.dens ?? 7850);
@@ -2146,7 +2260,7 @@ function StockAdjust({
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [meters, setMeters] = useState("");
   const [kg, setKg] = useState("");
-  const [price, setPrice] = useState(item.price ? String(item.price) : "");
+  const [price, setPrice] = useState(item.price ? trimNum(fromRub(item.price, currency, fxRates)) : "");
   const [note, setNote] = useState("");
 
   function setMetersSync(value: string) {
@@ -2176,7 +2290,7 @@ function StockAdjust({
         kpm: rate,
         meters: metersFinal,
         kg: kgFinal,
-        price: kind === "in" ? Number(price) || item.price : item.price,
+        price: kind === "in" ? toRub(readNum(price), currency, fxRates) || item.price : item.price,
       },
       kind,
       note,
@@ -2370,6 +2484,84 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
   const [kerf, setKerf] = useState(seed?.kerf ?? "3");
   const [scrap, setScrap] = useState("");
   const [need, setNeed] = useState(seed?.need ?? "");
+  const [driver, setDriver] = useState<"bar" | "need">(() =>
+    seed?.need && readNum(seed.need) > 0 ? "need" : "bar",
+  );
+
+  function syncFrom(
+    nextDriver: "bar" | "need",
+    vBar: string,
+    vBarUnit: LenUnit,
+    vPart: string,
+    vPartUnit: LenUnit,
+    vKerf: string,
+    vScrap: string,
+    vNeed: string,
+  ) {
+    const pMm = toMm(readNum(vPart), vPartUnit);
+    const kMm = readNum(vKerf);
+    const sMm = readNum(vScrap);
+    const step = pMm + kMm;
+    if (nextDriver === "bar") {
+      const bMm = toMm(readNum(vBar), vBarUnit);
+      if (bMm > 0 && pMm > 0 && step > 0) {
+        const count = Math.floor(Math.max(0, bMm - sMm) / step);
+        setNeed(count > 0 ? String(count) : "0");
+      } else if (bMm <= 0) {
+        setNeed("");
+      }
+    } else {
+      const n = readNum(vNeed);
+      if (n > 0 && pMm > 0 && step > 0) {
+        setBar(trimNum(fromMm(n * step + sMm, vBarUnit)));
+      }
+    }
+  }
+
+  function onBarChange(v: string) {
+    setBar(v);
+    if (readNum(v) > 0) {
+      setDriver("bar");
+      syncFrom("bar", v, barUnit, part, partUnit, kerf, scrap, need);
+    } else {
+      if (driver === "bar") setNeed("");
+    }
+  }
+
+  function onBarUnitChange(u: LenUnit) {
+    setBarUnit(u);
+    syncFrom(driver, bar, u, part, partUnit, kerf, scrap, need);
+  }
+
+  function onPartChange(v: string) {
+    setPart(v);
+    const active = driver === "bar" && readNum(bar) > 0 ? "bar" : readNum(need) > 0 ? "need" : driver;
+    syncFrom(active, bar, barUnit, v, partUnit, kerf, scrap, need);
+  }
+
+  function onPartUnitChange(u: LenUnit) {
+    setPartUnit(u);
+    const active = driver === "bar" && readNum(bar) > 0 ? "bar" : readNum(need) > 0 ? "need" : driver;
+    syncFrom(active, bar, barUnit, part, u, kerf, scrap, need);
+  }
+
+  function onNeedChange(v: string) {
+    setNeed(v);
+    setDriver("need");
+    syncFrom("need", bar, barUnit, part, partUnit, kerf, scrap, v);
+  }
+
+  function onKerfChange(v: string) {
+    setKerf(v);
+    const active = driver === "bar" && readNum(bar) > 0 ? "bar" : readNum(need) > 0 ? "need" : driver;
+    syncFrom(active, bar, barUnit, part, partUnit, v, scrap, need);
+  }
+
+  function onScrapChange(v: string) {
+    setScrap(v);
+    const active = driver === "bar" && readNum(bar) > 0 ? "bar" : readNum(need) > 0 ? "need" : driver;
+    syncFrom(active, bar, barUnit, part, partUnit, kerf, v, need);
+  }
 
   const barMm = toMm(readNum(bar), barUnit);
   const partMm = toMm(readNum(part), partUnit);
@@ -2380,14 +2572,9 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
   const fit = usable > 0 && piece > 0 ? Math.floor(usable / piece) : 0;
   const rem = usable > 0 && piece > 0 ? usable - fit * piece : 0;
   const needN = readNum(need);
-  const totalMm = needN > 0 && partMm > 0 ? needN * piece + scrapMm : 0;
+  const totalMm = driver === "bar" && barMm > 0 ? barMm : needN > 0 && partMm > 0 ? needN * piece + scrapMm : 0;
   const bars = needN > 0 && fit > 0 ? Math.ceil(needN / fit) : 0;
   const unitName = (u: LenUnit) => (u === "m" ? "м" : u === "ft" ? "фт" : u === "in" ? "дюйм" : "мм");
-
-  useEffect(() => {
-    if (needN <= 0 || partMm <= 0) return;
-    setBar(trimNum(fromMm(totalMm, barUnit)));
-  }, [need, part, partUnit, kerf, barUnit, needN, partMm, totalMm]);
 
   function summary() {
     return [
@@ -2437,8 +2624,8 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
       <div className="mb-3 grid grid-cols-2 gap-2 rounded-3xl border border-line bg-surface p-3">
       <Mini wide label="Длина хлыста">
         <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2">
-          <input className={box} inputMode="decimal" value={bar} onChange={(e) => setBar(e.target.value)} />
-          <UnitSelect value={barUnit} onChange={setBarUnit} />
+          <input className={box} inputMode="decimal" value={bar} onChange={(e) => onBarChange(e.target.value)} />
+          <UnitSelect value={barUnit} onChange={onBarUnitChange} />
         </div>
       </Mini>
       <Mini wide label="Длина детали">
@@ -2448,20 +2635,20 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
             inputMode="decimal"
             placeholder="например 185"
             value={part}
-            onChange={(e) => setPart(e.target.value)}
+            onChange={(e) => onPartChange(e.target.value)}
           />
-          <UnitSelect value={partUnit} onChange={setPartUnit} />
+          <UnitSelect value={partUnit} onChange={onPartUnitChange} />
         </div>
       </Mini>
       <Mini label="Деталей, шт">
-        <input className={box} inputMode="decimal" placeholder="0" value={need} onChange={(e) => setNeed(e.target.value)} />
+        <input className={box} inputMode="decimal" placeholder="0" value={need} onChange={(e) => onNeedChange(e.target.value)} />
       </Mini>
       <Mini label="Рез, мм">
-        <input className={box} inputMode="decimal" value={kerf} onChange={(e) => setKerf(e.target.value)} />
+        <input className={box} inputMode="decimal" value={kerf} onChange={(e) => onKerfChange(e.target.value)} />
       </Mini>
       <p className="col-span-2 -mt-1 px-1 text-xs font-semibold leading-snug text-muted">Лентопил 1,5–2,5 мм.<br />Диск 3–4 мм.<br />Лучше чуть завысить.</p>
       <Mini wide label="Неликвидный отрезок, мм">
-        <input className={box} inputMode="decimal" placeholder="0" value={scrap} onChange={(e) => setScrap(e.target.value)} />
+        <input className={box} inputMode="decimal" placeholder="0" value={scrap} onChange={(e) => onScrapChange(e.target.value)} />
       </Mini>
       </div>
       <div className="mb-3 rounded-3xl bg-gradient-to-br from-[#1d4ed8] to-[#7dd3fc] p-4 text-white">
@@ -2499,7 +2686,8 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
 }
 
 function HistoryList({ history, onOpen }: { history: Hist[]; onOpen: (row: Hist) => void }) {
-  const pay = currencyById(useMetal((s) => s.currency)).symbol;
+  const currency = useMetal((s) => s.currency);
+  const fxRates = useFx((s) => s.rates);
   const clearHistory = useMetal((s) => s.clearHistory);
   const [ask, setAsk] = useState(false);
 
@@ -2523,7 +2711,7 @@ function HistoryList({ history, onOpen }: { history: Hist[]; onOpen: (row: Hist)
       { k: "Количество", v: trimNum(pieces) },
       { k: "Длина", v: row.len ? `${num(row.len * pieces)} м` : "—" },
       { k: "Вес", v: row.mass ? `${num(row.mass * pieces)} кг` : "—" },
-      { k: "Сумма", v: row.price ? money(row.mass * pieces * row.price, pay) : "—" },
+      { k: "Сумма", v: row.price ? moneyFromRub(row.mass * pieces * row.price, currency, fxRates) : "—" },
     ];
     return list;
   }
@@ -2611,6 +2799,8 @@ function SettingsSheet({
   const moves = useMetal((s) => s.moves);
   const [legal, setLegal] = useState(false);
   const pay = currencyById(currency);
+  const fxRates = useFx((s) => s.rates);
+  const fxDate = useFx((s) => s.date);
 
   function exportFile() {
     const blob = new Blob([JSON.stringify({ custom, inventory, moves, history }, null, 2)], {
@@ -2671,7 +2861,10 @@ function SettingsSheet({
             ))}
           </select>
           <p className="mt-2 text-xs font-semibold text-muted">
-            Цена и сумма показываются в {pay.name.toLowerCase()} ({pay.symbol}). Курс не пересчитывается.
+            Цены и суммы пересчитываются в {pay.name.toLowerCase()} ({pay.symbol}) по актуальному курсу на {formatFxDate(fxDate)}
+            {currency !== "RUB" && fxRates[currency]
+              ? ` (1 ${pay.symbol} ≈ ${num(1 / fxRates[currency], 2)} ₽)`
+              : ""}.
           </p>
         </label>
 
@@ -2774,7 +2967,9 @@ function MoveSheet({
   const applyStock = useMetal((s) => s.applyStock);
   const updateMove = useMetal((s) => s.updateMove);
   const deleteMove = useMetal((s) => s.deleteMove);
-  const pay = currencyById(useMetal((s) => s.currency)).symbol;
+  const currency = useMetal((s) => s.currency);
+  const fxRates = useFx((s) => s.rates);
+  const pay = currencyById(currency).symbol;
   const editing = Boolean(source);
   const [date, setDate] = useState(() => new Date(source?.t ?? Date.now()).toISOString().slice(0, 10));
   const [profileId, setProfileId] = useState(source?.profileId ?? PROFILES[0].id);
@@ -2795,7 +2990,7 @@ function MoveSheet({
   });
   const [meters, setMeters] = useState(source ? trimNum(source.meters) : "");
   const [kg, setKg] = useState(source ? trimNum(source.kg) : "");
-  const [price, setPrice] = useState(source?.price ? String(source.price) : "");
+  const [price, setPrice] = useState(source?.price ? trimNum(fromRub(source.price, currency, fxRates)) : "");
   const [note, setNote] = useState(source?.note ?? "");
   const profile = profileById(profileId);
 
@@ -2841,7 +3036,7 @@ function MoveSheet({
       kpm: rate,
       meters: metersFinal,
       kg: kgFinal,
-      price: Number(price) || 0,
+      price: toRub(readNum(price), currency, fxRates),
     };
     const when = new Date(date).getTime() || Date.now();
     if (source) {
@@ -2915,7 +3110,7 @@ function MoveSheet({
                   next[k] = trimNum(v);
                 });
                 setDims(next);
-                setPrice(row.price ? String(row.price) : "");
+                setPrice(row.price ? trimNum(fromRub(row.price, currency, fxRates)) : "");
               }}
             >
               <option value="">выбери позицию</option>
@@ -2970,7 +3165,7 @@ function MoveSheet({
                 next[k] = trimNum(v);
               });
               setDims(next);
-              setPrice(row.price ? String(row.price) : "");
+              setPrice(row.price ? trimNum(fromRub(row.price, currency, fxRates)) : "");
             }}
           >
             <option value="">новая / вручную</option>
