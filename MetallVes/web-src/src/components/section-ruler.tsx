@@ -59,8 +59,11 @@ function subLabel(profileId: string, item: Grade): string {
   if (profileId === "sheet" || profileId === "strip") {
     return "толщина, мм";
   }
-  if (profileId === "round" || profileId === "rebar") {
+  if (profileId === "round" || profileId === "rebar" || profileId === "wire") {
     return "диаметр, мм";
+  }
+  if (profileId === "tee") {
+    return `${item.dims.h}×${item.dims.b}×${item.dims.t} мм`;
   }
   if (profileId === "square") {
     return "сторона, мм";

@@ -263,6 +263,23 @@ export const GRADES: Record<string, Grade[]> = {
     ...ibeamSlope.map(([name, h, b, s, tf, kpm]) => g("ibeam", "С уклоном полок", name, { h, b, s, tf }, kpm)),
     ...ibeamParallel.map(([group, name, h, b, s, tf, kpm]) => g("ibeam", group, name, { h, b, s, tf }, kpm)),
   ].sort((a, b) => a.dims.h - b.dims.h || a.dims.b - b.dims.b || a.name.localeCompare(b.name, "ru")),
+  tee: [
+    ["Т20", 20, 20, 3],
+    ["Т25", 25, 25, 3.5],
+    ["Т30", 30, 30, 4],
+    ["Т35", 35, 35, 4.5],
+    ["Т40", 40, 40, 5],
+    ["Т45", 45, 45, 5.5],
+    ["Т50", 50, 50, 6],
+    ["Т60", 60, 60, 7],
+    ["Т70", 70, 70, 8],
+    ["Т80", 80, 80, 9],
+    ["Т90", 90, 90, 10],
+    ["Т100", 100, 100, 11],
+    ["Т120", 120, 120, 13],
+    ["Т140", 140, 140, 15],
+  ].map(([name, h, b, t]) => g("tee", "Тавр равнополочный", name as string, { h: h as number, b: b as number, t: t as number })),
+  wire: bars("wire", "Проволока", "d", "Ø", [0.5, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 8, 9, 10]),
 };
 
 export function gradesFor(profileId: string): Grade[] {

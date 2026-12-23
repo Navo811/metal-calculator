@@ -293,8 +293,8 @@ export function MetalApp() {
     return dimsToMm(dims);
   }
 
-  function kpmOf(mm: Record<string, number>, dens: number): number {
-    const hit = matchGrade(profile?.id ?? "", mm);
+  function kpmOf(mm: Record<string, number>, dens: number, activeGradeId = gradeId): number {
+    const hit = activeGradeId ? gradesFor(profile?.id ?? "").find((item) => item.id === activeGradeId) : undefined;
     if (hit?.kpm && dens > 0) return hit.kpm * (dens / 7850);
     return kgPerMeter(sectionMm2(profile?.id ?? "", mm), dens);
   }
@@ -320,7 +320,7 @@ export function MetalApp() {
         const mmLen = (kg / k) * 1000;
         const next = { ...dims, l: trimNum(dimUnit === "in" ? mmLen / 25.4 : mmLen) };
         setDims(next);
-        setGradeId(matchGrade(profile.id, dimsToMm(next), gradeId)?.id ?? "");
+        setGradeId("");
       }
       return;
     }
@@ -332,11 +332,10 @@ export function MetalApp() {
     nextDims: DimMap,
     nextDensity = density,
     unit: DimUnit = dimUnit,
-    prefer = gradeId,
+    activeGradeId = gradeId,
   ) {
     const mm = dimsToMm(nextDims, unit);
-    setGradeId(matchGrade(profile?.id ?? "", mm, prefer)?.id ?? "");
-    const k = kpmOf(mm, Number(nextDensity) || 0);
+    const k = kpmOf(mm, Number(nextDensity) || 0, activeGradeId);
     if (!(k > 0)) return;
     if (profile?.id === "sheet") {
       if (mode === "mass" && mass) {
@@ -451,7 +450,7 @@ export function MetalApp() {
   function saveCalc() {
     if (!profile) return;
     const mm = dimMm();
-    const grade = matchGrade(profile.id, mm, gradeId) ?? gradesFor(profile.id).find((item) => item.id === gradeId);
+    const grade = gradeId ? gradesFor(profile.id).find((item) => item.id === gradeId) : undefined;
     addHistory({
       profile: profile.name,
       profileId: profile.id,
@@ -518,6 +517,82 @@ export function MetalApp() {
       setDensity(row.density || String(mat.dens));
     }
   }
+
+  // Keep browser/Android back button in sync with open overlays and profile detail view
+  const navDepthRef = useRef(0);
+  const popHandledRef = useRef(false);
+  const navLayer = settingsOn
+    ? "settings"
+    : moveOpen
+      ? "move"
+      : editId
+        ? "edit"
+        : profileId
+          ? `profile:${profileId}`
+          : null;
+
+  const backRef = useRef<() => boolean>(() => false);
+  backRef.current = () => {
+    if (settingsOn) {
+      setSettingsOn(false);
+      return true;
+    }
+    if (moveOpen) {
+      setMoveOpen(null);
+      return true;
+    }
+    if (editId) {
+      setEditId(null);
+      return true;
+    }
+    if (profileId) {
+      setProfileId(null);
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    const targetDepth = (profileId ? 1 : 0) + (settingsOn || moveOpen || editId ? 1 : 0);
+    if (popHandledRef.current) {
+      popHandledRef.current = false;
+      navDepthRef.current = targetDepth;
+      return;
+    }
+    while (navDepthRef.current < targetDepth) {
+      window.history.pushState({ mv: true, layer: navLayer }, "");
+      navDepthRef.current += 1;
+    }
+    if (navDepthRef.current > targetDepth) {
+      const diff = navDepthRef.current - targetDepth;
+      navDepthRef.current = targetDepth;
+      if (window.history.state?.mv) {
+        window.history.go(-diff);
+      }
+    }
+  }, [navLayer, profileId, settingsOn, moveOpen, editId]);
+
+  useEffect(() => {
+    const onPop = () => {
+      if (backRef.current()) {
+        popHandledRef.current = true;
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    (window as unknown as { __mvBack?: () => boolean }).__mvBack = () => {
+      if (!backRef.current()) return false;
+      if (navDepthRef.current > 0 && window.history.state?.mv) {
+        popHandledRef.current = true;
+        navDepthRef.current -= 1;
+        window.history.back();
+      }
+      return true;
+    };
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      delete (window as unknown as { __mvBack?: () => boolean }).__mvBack;
+    };
+  }, []);
 
   const filtered = useMemo(() => {
     const known = new Map(PROFILES.map((item) => [item.id, item]));
@@ -596,7 +671,8 @@ export function MetalApp() {
               onDim={(key, value) => {
                 const next = { ...dims, [key]: value };
                 setDims(next);
-                refreshFromDims(next);
+                setGradeId("");
+                refreshFromDims(next, density, dimUnit, "");
               }}
               onLen={onLen}
               onMass={onMass}
@@ -1027,7 +1103,7 @@ function Home({
 function gradeLabel(profileId: string, item: Grade): string {
   const values = Object.values(item.dims).map((value) => num(value));
   if (profileId === "square") return `${values[0]}×${values[0]}`;
-  if (profileId === "round" || profileId === "rebar") return `Ø${values[0]}`;
+  if (profileId === "round" || profileId === "rebar" || profileId === "wire") return `Ø${values[0]}`;
   if (profileId === "pipe") return `Ø${values.join("×")}`;
   if (profileId === "hex" || profileId === "sheet" || profileId === "strip" || profileId === "rect" || profileId === "angle") {
     return values.join("×");
@@ -2577,10 +2653,12 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
   const unitName = (u: LenUnit) => (u === "m" ? "м" : u === "ft" ? "фт" : u === "in" ? "дюйм" : "мм");
 
   function summary() {
+    const count = needN > 0 ? needN : fit;
     return [
       "Заготовка",
       `Хлыст ${bar || "—"} ${unitName(barUnit)}`,
       `Деталь ${part || "—"} ${unitName(partUnit)}`,
+      count > 0 && partMm > 0 ? `Заготовок: ${num(count, 0)} шт` : "",
       `Рез ${kerf || "0"} мм`,
       scrapMm > 0 ? `Неликвидные отходы ${num(scrapMm, 1)} мм` : "",
       partMm > 0 ? `Из одного хлыста: ${fit} шт, остаток ${num(rem, 1)} мм` : "",
@@ -2652,6 +2730,11 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
       </Mini>
       </div>
       <div className="mb-3 rounded-3xl bg-gradient-to-br from-[#1d4ed8] to-[#7dd3fc] p-4 text-white">
+        <Row
+          light
+          k="Заготовок, шт"
+          v={needN > 0 && partMm > 0 ? `${num(needN, 0)} шт` : fit > 0 ? `${fit} шт` : "—"}
+        />
         <Row
           light
           k="Длина хлыста"
