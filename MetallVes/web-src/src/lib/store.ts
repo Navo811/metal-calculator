@@ -55,6 +55,7 @@ export type Hist = {
     part: string;
     partUnit: LenUnit;
     kerf: string;
+    scrap?: string;
     need: string;
   };
 };
@@ -102,7 +103,7 @@ function shiftStock(inventory: StockItem[], pos: Omit<StockItem, "key">, sign: 1
   }
   const meters = +(row.meters + sign * pos.meters).toFixed(4);
   const kg = +(row.kg + sign * pos.kg).toFixed(4);
-  if (meters <= 0.0001) return inventory.filter((item) => item.key !== key);
+  if (meters <= 0.0001 && kg <= 0.0001) return inventory.filter((item) => item.key !== key);
   return inventory.map((item) =>
     item.key === key
       ? {

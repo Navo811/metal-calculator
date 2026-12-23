@@ -245,21 +245,23 @@ export function sectionMm2(profileId: string, mm: Record<string, number>): numbe
     const a = g("a");
     const b = g("b");
     const t = g("t");
-    return Math.max(0, t * (a + b - t));
+    if (!(a > 0 && b > 0 && t > 0) || t >= a || t >= b) return 0;
+    return t * (a + b - t);
   }
   if (profileId === "channel" || profileId === "ibeam") {
     const h = g("h");
     const b = g("b");
     const s = g("s") || g("t");
     const tf = g("tf") || s;
-    if (!(h > 0 && b > 0 && s > 0 && tf > 0)) return 0;
-    return Math.max(0, s * (h - 2 * tf) + 2 * b * tf);
+    if (!(h > 0 && b > 0 && s > 0 && tf > 0) || 2 * tf >= h || s >= b) return 0;
+    return s * (h - 2 * tf) + 2 * b * tf;
   }
   if (profileId === "tee") {
     const h = g("h");
     const b = g("b");
     const t = g("t");
-    return Math.max(0, t * (h + b - t));
+    if (!(h > 0 && b > 0 && t > 0) || t >= h || t >= b) return 0;
+    return t * (h + b - t);
   }
   return 0;
 }
@@ -274,9 +276,9 @@ export function paintAreaM2(profileId: string, mm: Record<string, number>, lengt
   if (profileId === "hex") return (6 * m("s")) / Math.sqrt(3) * lengthM;
   if (profileId === "rect") return 2 * (m("a") + m("b")) * lengthM;
   if (profileId === "sheet" || profileId === "strip") return 2 * m("w") * lengthM;
-  if (profileId === "angle") return (m("a") + m("b")) * lengthM;
-  if (profileId === "channel" || profileId === "ibeam") return (m("h") + 2 * m("b")) * lengthM;
-  if (profileId === "tee") return (m("h") + m("b")) * lengthM;
+  if (profileId === "angle") return 2 * (m("a") + m("b")) * lengthM;
+  if (profileId === "channel" || profileId === "ibeam") return (2 * m("h") + 4 * m("b")) * lengthM;
+  if (profileId === "tee") return 2 * (m("h") + m("b")) * lengthM;
   return 0;
 }
 

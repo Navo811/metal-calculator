@@ -284,7 +284,7 @@ export function MetalApp() {
     const out: Record<string, number> = {};
     if (!profile) return out;
     profile.fields.forEach((f) => {
-      out[f.key] = toMm(Number(source[f.key]) || 0, unit);
+      out[f.key] = toMm(posNum(source[f.key] ?? ""), unit);
     });
     return out;
   }
@@ -300,13 +300,13 @@ export function MetalApp() {
   }
 
   function linear(): number {
-    return kpmOf(dimMm(), Number(density) || 0);
+    return kpmOf(dimMm(), posNum(density));
   }
 
   function onLen(value: string) {
     setLen(value);
     const k = linear();
-    const meters = toMm(Number(value) || 0, lenUnit) / 1000;
+    const meters = toMm(posNum(value), lenUnit) / 1000;
     if (value && k > 0) setMass(trimNum(fromKg(meters * k, massUnit)));
     else if (!value) setMass("");
   }
@@ -314,7 +314,7 @@ export function MetalApp() {
   function onMass(value: string) {
     setMass(value);
     const k = linear();
-    const kg = toKg(Number(value) || 0, massUnit);
+    const kg = toKg(posNum(value), massUnit);
     if (profile?.id === "sheet") {
       if (value && k > 0) {
         const mmLen = (kg / k) * 1000;
@@ -335,11 +335,11 @@ export function MetalApp() {
     activeGradeId = gradeId,
   ) {
     const mm = dimsToMm(nextDims, unit);
-    const k = kpmOf(mm, Number(nextDensity) || 0, activeGradeId);
+    const k = kpmOf(mm, posNum(nextDensity), activeGradeId);
     if (!(k > 0)) return;
     if (profile?.id === "sheet") {
       if (mode === "mass" && mass) {
-        const kg = toKg(Number(mass) || 0, massUnit);
+        const kg = toKg(posNum(mass), massUnit);
         const mmLen = (kg / k) * 1000;
         setDims({ ...nextDims, l: trimNum(unit === "in" ? mmLen / 25.4 : mmLen) });
       } else if ((mm.l || 0) > 0) {
@@ -348,10 +348,10 @@ export function MetalApp() {
       return;
     }
     if (mode === "mass" && mass) {
-      const kg = toKg(Number(mass) || 0, massUnit);
+      const kg = toKg(posNum(mass), massUnit);
       setLen(trimNum(fromMm((kg / k) * 1000, lenUnit)));
     } else if (len) {
-      const meters = toMm(Number(len) || 0, lenUnit) / 1000;
+      const meters = toMm(posNum(len), lenUnit) / 1000;
       setMass(trimNum(fromKg(meters * k, massUnit)));
     }
   }
@@ -366,7 +366,7 @@ export function MetalApp() {
         nextDims[key] = "";
         return;
       }
-      const mm = toMm(Number(value) || 0, fromUnit);
+      const mm = toMm(posNum(value), fromUnit);
       nextDims[key] = trimNum(toUnit === "in" ? mm / 25.4 : mm);
     });
     setDims(nextDims);
@@ -376,13 +376,13 @@ export function MetalApp() {
 
   function pickLenUnit(next: LenUnit) {
     if (next === lenUnit) return;
-    if (len) setLen(trimNum(fromMm(toMm(Number(len) || 0, lenUnit), next)));
+    if (len) setLen(trimNum(fromMm(toMm(posNum(len), lenUnit), next)));
     setLenUnit(next);
   }
 
   function pickMassUnit(next: MassUnit) {
     if (next === massUnit) return;
-    if (mass) setMass(trimNum(fromKg(toKg(Number(mass) || 0, massUnit), next)));
+    if (mass) setMass(trimNum(fromKg(toKg(posNum(mass), massUnit), next)));
     setMassUnit(next);
   }
 
@@ -410,14 +410,14 @@ export function MetalApp() {
   }
 
   const metersNow =
-    profile?.id === "sheet" ? (dimMm().l || 0) / 1000 : toMm(Number(len) || 0, lenUnit) / 1000;
-  const kgNow = toKg(Number(mass) || 0, massUnit);
+    profile?.id === "sheet" ? Math.max(0, dimMm().l || 0) / 1000 : toMm(posNum(len), lenUnit) / 1000;
+  const kgNow = toKg(posNum(mass), massUnit);
   const qtyN = Math.max(readNum(qty) || 1, 0) || 1;
   const kpm = profile ? linear() : 0;
   const pieceKg = mode === "mass" ? kgNow : metersNow * kpm;
   const totalMeters = metersNow * qtyN;
   const totalKg = pieceKg * qtyN;
-  const sum = totalKg * (Number(price) || 0);
+  const sum = totalKg * posNum(price);
   const areaNow = profile ? paintAreaM2(profile.id, dimMm(), metersNow) * qtyN : 0;
 
   function stockIn() {
@@ -433,7 +433,7 @@ export function MetalApp() {
         kpm,
         meters: totalMeters,
         kg: totalKg,
-        price: toRub(readNum(price), currency, fxRates),
+        price: toRub(posNum(price), currency, fxRates),
       },
       "in",
       "из расчёта",
@@ -467,7 +467,7 @@ export function MetalApp() {
       mass: pieceKg,
       len: metersNow,
       kpm,
-      price: toRub(readNum(price), currency, fxRates),
+      price: toRub(posNum(price), currency, fxRates),
       qty: qtyN,
     });
     ping("Сохранили в историю");
@@ -483,6 +483,7 @@ export function MetalApp() {
         part: row.blank?.part ?? "",
         partUnit: row.blank?.partUnit ?? "mm",
         kerf: row.blank?.kerf ?? "3",
+        scrap: row.blank?.scrap ?? "",
         need: row.blank?.need ?? (row.mass ? String(row.mass) : ""),
       });
       setTab("blank");
@@ -521,6 +522,7 @@ export function MetalApp() {
   // Keep browser/Android back button in sync with open overlays and profile detail view
   const navDepthRef = useRef(0);
   const popHandledRef = useRef(false);
+  const skipNextPopRef = useRef(false);
   const navLayer = settingsOn
     ? "settings"
     : moveOpen
@@ -574,6 +576,10 @@ export function MetalApp() {
 
   useEffect(() => {
     const onPop = () => {
+      if (skipNextPopRef.current) {
+        skipNextPopRef.current = false;
+        return;
+      }
       if (backRef.current()) {
         popHandledRef.current = true;
       }
@@ -583,6 +589,7 @@ export function MetalApp() {
       if (!backRef.current()) return false;
       if (navDepthRef.current > 0 && window.history.state?.mv) {
         popHandledRef.current = true;
+        skipNextPopRef.current = true;
         navDepthRef.current -= 1;
         window.history.back();
       }
@@ -1158,14 +1165,13 @@ function CalcScreen(props: {
   const dimLabel = props.system === "imperial" ? "дюйм" : "мм";
   const lenName = props.lenUnit === "mm" ? "мм" : "м";
   const massName = props.massUnit === "g" ? "г" : props.massUnit === "t" ? "т" : "кг";
-  const densG = Number(props.density) > 0 ? Number(props.density) / 1000 : 0;
+  const densG = posNum(props.density) > 0 ? posNum(props.density) / 1000 : 0;
 
   async function shareCalc() {
     const text = [
       profile.name,
       mat?.name ?? "",
       ...profile.fields.map((field) => `${field.label}: ${props.dims[field.key] || "—"} ${dimLabel}`),
-      props.mode === "len" ? `Длина: ${props.len || "—"} ${lenName}` : `Масса: ${props.mass || "—"} ${massName}`,
       props.kgNow ? `Масса: ${num(fromKg(props.kgNow, props.massUnit))} ${massName}` : "",
       props.metersNow ? `Длина: ${num(fromMm(props.metersNow * 1000, props.lenUnit))} ${lenName}` : "",
       props.qty && props.qty !== "1" ? `Количество: ${props.qty}` : "",
@@ -1409,8 +1415,9 @@ function CalcScreen(props: {
               type="button"
               className="h-12 w-full rounded-2xl bg-gradient-to-r from-primary to-primary-2 font-extrabold text-on-primary"
               onClick={() => {
-                if (!draftName.trim() || !(Number(draftDens) > 0)) return;
-                props.onAdd(draftName.trim(), Number(draftDens) * 1000);
+                const d = posNum(draftDens);
+                if (!draftName.trim() || !(d > 0)) return;
+                props.onAdd(draftName.trim(), d * 1000);
                 setDraftName("");
                 setDraftDens("");
                 setAddOn(false);
@@ -1972,12 +1979,7 @@ function exportLeftovers(
   lines.push(`${num(meters, 2)} м`);
   lines.push(`${num(fromRub(rub, currency, fxRates), 2)} ${word}`);
   const text = lines.join("\r\n");
-  const blob = new Blob([encodeWin1251(text) as unknown as BlobPart], { type: "text/plain;charset=windows-1251" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `ostatki-${date.replace(/\./g, "-")}.txt`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  downloadBytes(`ostatki-${date.replace(/\./g, "-")}.txt`, "text/plain;charset=windows-1251", encodeWin1251(text));
   void navigator.clipboard?.writeText(text);
 }
 
@@ -2333,7 +2335,7 @@ function StockAdjust({
   const mat = materials.find((row) => row.id === item.matId);
   const rate = item.kpm || kgPerMeter(sectionMm2(item.profileId, item.dims), mat?.dens ?? 7850);
   const [kind, setKind] = useState<"in" | "out">("out");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => localDateIso());
   const [meters, setMeters] = useState("");
   const [kg, setKg] = useState("");
   const [price, setPrice] = useState(item.price ? trimNum(fromRub(item.price, currency, fxRates)) : "");
@@ -2341,17 +2343,17 @@ function StockAdjust({
 
   function setMetersSync(value: string) {
     setMeters(value);
-    if (rate > 0 && value) setKg(trimNum(Number(value) * rate));
+    if (rate > 0 && value) setKg(trimNum(posNum(value) * rate));
   }
 
   function setKgSync(value: string) {
     setKg(value);
-    if (rate > 0 && value) setMeters(trimNum(Number(value) / rate));
+    if (rate > 0 && value) setMeters(trimNum(posNum(value) / rate));
   }
 
   function commit() {
-    const m = Number(meters) || 0;
-    const k = Number(kg) || 0;
+    const m = posNum(meters);
+    const k = posNum(kg);
     if (m <= 0 && k <= 0) {
       onDone("Сохранили");
       return;
@@ -2366,7 +2368,7 @@ function StockAdjust({
         kpm: rate,
         meters: metersFinal,
         kg: kgFinal,
-        price: kind === "in" ? toRub(readNum(price), currency, fxRates) || item.price : item.price,
+        price: kind === "in" ? toRub(posNum(price), currency, fxRates) || item.price : item.price,
       },
       kind,
       note,
@@ -2551,6 +2553,31 @@ function readNum(value: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function posNum(value: string): number {
+  return Math.max(0, readNum(value));
+}
+
+function localDateIso(ms = Date.now()): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function downloadBytes(filename: string, mime: string, bytes: Uint8Array) {
+  const bridge = (window as unknown as { AndroidExport?: { saveFile?: (n: string, m: string, b64: string) => void } }).AndroidExport;
+  if (bridge?.saveFile) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    bridge.saveFile(filename, mime, btoa(bin));
+    return;
+  }
+  const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["blank"] & { t: number } | null }) {
   const addHistory = useMetal((s) => s.addHistory);
   const [bar, setBar] = useState(seed?.bar ?? "");
@@ -2558,7 +2585,7 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
   const [part, setPart] = useState(seed?.part ?? "");
   const [partUnit, setPartUnit] = useState<LenUnit>(seed?.partUnit ?? "mm");
   const [kerf, setKerf] = useState(seed?.kerf ?? "3");
-  const [scrap, setScrap] = useState("");
+  const [scrap, setScrap] = useState(seed?.scrap ?? "");
   const [need, setNeed] = useState(seed?.need ?? "");
   const [driver, setDriver] = useState<"bar" | "need">(() =>
     seed?.need && readNum(seed.need) > 0 ? "need" : "bar",
@@ -2677,7 +2704,7 @@ function Blank({ onNote, seed }: { onNote: (text: string) => void; seed?: Hist["
       len: totalMm / 1000,
       kpm: fit,
       price: bars,
-      blank: { bar, barUnit, part, partUnit, kerf, need },
+      blank: { bar, barUnit, part, partUnit, kerf, scrap, need },
     });
     onNote("Заготовку сохранили");
   }
@@ -2886,14 +2913,8 @@ function SettingsSheet({
   const fxDate = useFx((s) => s.date);
 
   function exportFile() {
-    const blob = new Blob([JSON.stringify({ custom, inventory, moves, history }, null, 2)], {
-      type: "application/json",
-    });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "metallves-sklad.json";
-    a.click();
-    URL.revokeObjectURL(a.href);
+    const bytes = new TextEncoder().encode(JSON.stringify({ custom, inventory, moves, history }, null, 2));
+    downloadBytes("metallves-sklad.json", "application/json", bytes);
   }
 
   return (
@@ -2972,7 +2993,14 @@ function SettingsSheet({
                 if (!file) return;
                 file
                   .text()
-                  .then((text) => onImport(JSON.parse(text) as Parameters<typeof onImport>[0]))
+                  .then((text) => {
+                    const parsed = JSON.parse(text) as Record<string, unknown>;
+                    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("bad");
+                    for (const k of ["custom", "inventory", "moves", "history"]) {
+                      if (parsed[k] !== undefined && !Array.isArray(parsed[k])) throw new Error("bad");
+                    }
+                    onImport(parsed as Parameters<typeof onImport>[0]);
+                  })
                   .catch(() => onFail());
               }}
             />
@@ -3054,7 +3082,7 @@ function MoveSheet({
   const fxRates = useFx((s) => s.rates);
   const pay = currencyById(currency).symbol;
   const editing = Boolean(source);
-  const [date, setDate] = useState(() => new Date(source?.t ?? Date.now()).toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => localDateIso(source?.t ?? Date.now()));
   const [profileId, setProfileId] = useState(source?.profileId ?? PROFILES[0].id);
   const [matId, setMatId] = useState(source?.matId ?? materials[0]?.id ?? MATERIALS[0].id);
   const [kindNow, setKindNow] = useState<"in" | "out">(source?.kind ?? kind);
@@ -3080,7 +3108,7 @@ function MoveSheet({
   function mmMap(source: DimMap, p = profile): Record<string, number> {
     const out: Record<string, number> = {};
     p.fields.forEach((f) => {
-      out[f.key] = Number(source[f.key]) || 0;
+      out[f.key] = posNum(source[f.key] ?? "");
     });
     return out;
   }
@@ -3093,18 +3121,18 @@ function MoveSheet({
   function setMetersSync(value: string, source = dims, pid = profileId, mid = matId) {
     setMeters(value);
     const k = kpmOf(source, pid, mid);
-    if (k > 0 && value) setKg(trimNum(Number(value) * k));
+    if (k > 0 && value) setKg(trimNum(posNum(value) * k));
   }
 
   function setKgSync(value: string, source = dims, pid = profileId, mid = matId) {
     setKg(value);
     const k = kpmOf(source, pid, mid);
-    if (k > 0 && value) setMeters(trimNum(Number(value) / k));
+    if (k > 0 && value) setMeters(trimNum(posNum(value) / k));
   }
 
   function commit() {
-    const m = Number(meters) || 0;
-    const k = Number(kg) || 0;
+    const m = posNum(meters);
+    const k = posNum(kg);
     if (m <= 0 && k <= 0) {
       onError("Вбей метры или килограммы");
       return;
@@ -3119,7 +3147,7 @@ function MoveSheet({
       kpm: rate,
       meters: metersFinal,
       kg: kgFinal,
-      price: toRub(readNum(price), currency, fxRates),
+      price: toRub(posNum(price), currency, fxRates),
     };
     const when = new Date(date).getTime() || Date.now();
     if (source) {
