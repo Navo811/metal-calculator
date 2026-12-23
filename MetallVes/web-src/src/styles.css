@@ -1,0 +1,225 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: #0b0f1a;
+  --color-bg-2: #101627;
+  --color-surface: #161d30;
+  --color-surface-2: #1c243a;
+  --color-fg: #f4f7ff;
+  --color-muted: #8b95b2;
+  --color-line: rgba(255, 255, 255, 0.1);
+  --color-primary: #6d4aff;
+  --color-primary-2: #4b8cff;
+  --color-mint: #1ec98a;
+  --color-rose: #ff6b9a;
+  --color-amber: #e6b325;
+  --color-on-primary: #ffffff;
+  --radius-card: 1.125rem;
+}
+
+[data-theme="light"] {
+  --color-bg: #eef2fb;
+  --color-bg-2: #e6ecf8;
+  --color-surface: #ffffff;
+  --color-surface-2: #f4f7ff;
+  --color-fg: #12182a;
+  --color-muted: #5b6788;
+  --color-line: rgba(20, 30, 60, 0.1);
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html,
+  body {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+  }
+
+  input,
+  select {
+    font-family: inherit;
+  }
+}
+
+.safe-top {
+  padding-top: calc(1rem + env(safe-area-inset-top, 0px));
+}
+
+.safe-pad {
+  padding-bottom: calc(6.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+.safe-end {
+  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+.app-nav {
+  bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+.app-head {
+  color: #f7f9ff;
+  background: linear-gradient(
+    180deg,
+    #6d4aff 0%,
+    #6244e4 12%,
+    #4c38b8 24%,
+    #382c86 36%,
+    #282058 48%,
+    #1c183c 60%,
+    #141428 74%,
+    #101422 88%,
+    var(--color-bg) 100%
+  );
+}
+
+[data-theme="light"] .app-head {
+  color: #241848;
+  background: linear-gradient(
+    180deg,
+    #6d4aff 0%,
+    #8670f4 14%,
+    #a894f6 28%,
+    #c6b8f8 42%,
+    #ddd6f8 56%,
+    #e7e4f8 70%,
+    #eceaf8 82%,
+    #eef1fa 92%,
+    var(--color-bg) 100%
+  );
+}
+
+.head-mark,
+.head-btn {
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+}
+
+[data-theme="light"] .head-mark,
+[data-theme="light"] .head-btn {
+  background: rgba(255, 255, 255, 0.62);
+}
+
+.icon-poke {
+  animation: icon-poke 0.42s ease;
+}
+
+.icon-spin {
+  animation: icon-spin 0.45s ease;
+  transform-origin: center;
+}
+
+@keyframes icon-poke {
+  0% {
+    transform: translateY(0) rotate(0deg);
+  }
+  35% {
+    transform: translateY(-3px) rotate(-8deg);
+  }
+  70% {
+    transform: translateY(0) rotate(6deg);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+}
+
+@keyframes icon-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(180deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-poke,
+  .icon-spin {
+    animation: none;
+  }
+}
+
+.nav-blur {
+  background: color-mix(in srgb, var(--color-bg-2) 88%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+@keyframes ruler-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(58%);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes ruler-out-up {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-58%);
+    filter: blur(2px);
+  }
+}
+
+@keyframes ruler-in-down {
+  from {
+    opacity: 0;
+    transform: translateY(-58%);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes ruler-out-down {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(58%);
+    filter: blur(2px);
+  }
+}
+
+.ruler-in-up {
+  animation: ruler-in-up 145ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ruler-out-up {
+  animation: ruler-out-up 145ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ruler-in-down {
+  animation: ruler-in-down 145ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ruler-out-down {
+  animation: ruler-out-down 145ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
